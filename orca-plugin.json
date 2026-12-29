@@ -1,9 +1,9 @@
 {
   "$schema": "https://orca.dev/schemas/orca-plugin.v2.json",
   "manifestVersion": 2,
-  "id": "orca-command-center",
+  "id": "command-center",
   "name": "Orca Command Center",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Orca 全域控制台与跨机大屏看板（Multi-host Command Center）：统一全域任务看板、Bot 协同与支线工作流、3D 实况办公室、Worktree 工作区与全部后台任务、Bot 事项与舰队运维、算力与额度守护及自动化调度。",
   "license": "MIT",
   "engines": {
