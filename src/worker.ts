@@ -872,6 +872,7 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
   let initialized = false
   let hasCompletedFirstPoll = false
   let cachedPluginKey: string | null = null
+  let discoveredPeerGpuUrl: string | null = null
   let pollTimer: ReturnType<typeof setTimeout> | null = null
   let inFlightPoll: Promise<RadarSnapshot> | null = null
   let notifiedAlertKeys: string[] = []
@@ -1954,7 +1955,7 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
             ).catch(() => null)
           : Promise.resolve(null),
         fetchLocalRunsPaginated(currentSettings.maxRunsFetch, pollNow, signal),
-        gpuProber(signal, currentSettings.gpuHubUrl).catch(() => null),
+        gpuProber(signal, currentSettings.gpuHubUrl || discoveredPeerGpuUrl || '').catch(() => null),
         isCheckMode ? Promise.resolve([] as RawBotItemRow[]) : botItemsReader().catch(() => [] as RawBotItemRow[]),
         isCheckMode ? Promise.resolve([] as BotAvatarRecord[]) : botAvatarsReader().catch(() => [] as BotAvatarRecord[]),
         isCheckMode
@@ -2012,6 +2013,7 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
       let remoteStatus: RemoteStatus = 'disabled'
       let remoteHostName: string | null = null
 
+      let resolvedGpuStatus = gpuStatus
       if (currentSettings.includeWindowsRemote) {
         const environments = envsEnv && envsEnv.ok && Array.isArray(envsEnv.result?.environments)
           ? envsEnv.result.environments
@@ -2023,6 +2025,21 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
           if (!name || name.toLowerCase() === 'local' || seenEnvLower.has(name.toLowerCase())) continue
           seenEnvLower.add(name.toLowerCase())
           remoteEnvTargets.push({ name, peerHost: extractLanHostFromEnvironment(item) })
+        }
+
+        // If gpuHubUrl is unset (not 'off') and loopback probe returned null, auto-discover GPU Hub on paired LAN hosts
+        const rawGpuSetting = (currentSettings.gpuHubUrl || '').trim()
+        if (!resolvedGpuStatus && !rawGpuSetting && remoteEnvTargets.some((t) => t.peerHost)) {
+          for (const target of remoteEnvTargets) {
+            if (!target.peerHost) continue
+            const candidate = `http://${target.peerHost}:18081`
+            const hit = await gpuProber(signal, candidate).catch(() => null)
+            if (hit?.online) {
+              discoveredPeerGpuUrl = candidate
+              resolvedGpuStatus = hit
+              break
+            }
+          }
         }
 
         if (remoteEnvTargets.length > 0) {
@@ -2092,7 +2109,7 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
         remoteNodesMeta,
         remoteStatus,
         remoteHostName,
-        gpuStatus,
+        gpuStatus: resolvedGpuStatus,
         archivedRuns,
         expiries: expiryMap,
         recentFinished,
@@ -2858,6 +2875,9 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
       if (next.gpuHubUrl !== trimmed) {
         next.gpuHubUrl = trimmed
         changedKeys.push('gpuHubUrl')
+      }
+      if (trimmed) {
+        discoveredPeerGpuUrl = null
       }
     }
 
@@ -3921,7 +3941,7 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
   ): Promise<ToggleGameModeResult> => {
     const enable = input?.enable === true
     if (enable) {
-      const unloadRes = await gpuUnloader(signal, currentSettings.gpuHubUrl).catch((err) => ({
+      const unloadRes = await gpuUnloader(signal, currentSettings.gpuHubUrl || discoveredPeerGpuUrl || '').catch((err) => ({
         ok: false,
         message: err instanceof Error ? err.message : '卸显存失败'
       }))

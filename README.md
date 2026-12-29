@@ -28,8 +28,8 @@ An all-in-one **multi-host Command Center & fullscreen mission board** plugin fo
   - Captures non-Bot worktree agents, supervised workers, and active terminals; supports inline tail log viewer (`worker-read` / `terminal read`), one-click release of retained terminals, and stalled/zombie task watchdog.
 - **Bot Fleet, Items & Automation Scheduler（Bot 舰队、事项清单与自动化调度）**
   - Real Orca Bot avatars, Bot items (`#number` open/closed list), idle chat cleanup preview & batch close, 24h collision radar, 7-day trend chart, inline Cron/RRULE/Precheck/Prompt editor, and `NO_REPLY` / `skipped_precheck` noise-free health diagnostics.
-- **Cost & Optional GPU Telemetry（额度统计与可选 GPU 礼让）**
-  - 7-day metered API vs subscription invocation heatmap, 0-Token Precheck savings counter, and optional GPU telemetry / Game Mode yield (only active when configured).
+- **Cost & Optional GPU Telemetry（额度统计、内嵌设置与可选 GPU 礼让）**
+  - 7-day metered API vs subscription invocation heatmap, 0-Token Precheck savings counter, built-in **Settings modal** (accessible from both desktop rail and sidebar footer), and optional GPU telemetry / Game Mode yield (auto-discovers paired LAN GPU Hub or uses your configured endpoint).
 
 ---
 
