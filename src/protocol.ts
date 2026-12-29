@@ -771,6 +771,22 @@ export type SetNotificationsResult = {
   message?: string
 }
 
+export type UpdateSettingsInput = {
+  pollIntervalSeconds?: number
+  notificationsEnabled?: boolean
+  includeWindowsRemote?: boolean
+  maxRunsFetch?: number
+  gpuHubUrl?: string
+}
+
+export type UpdateSettingsResult = {
+  ok: boolean
+  settings?: RadarSettings
+  gpuStatus?: RadarGpuStatus | null
+  snapshot?: RadarSnapshot
+  message?: string
+}
+
 export type BulkAutomationsInput = {
   action: 'enable' | 'disable' | 'delete'
   items: Array<{

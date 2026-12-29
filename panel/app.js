@@ -12,6 +12,7 @@ const INITIAL_NIGHT_PARAM = URL_PARAMS.get('night') === '1'
 
 const THEME_STORAGE_KEY = 'orca.commandCenter.theme.v1'
 const POLL_CYCLE = [15, 30, 60, 120, 300]
+const MAX_RUNS_OPTIONS = [100, 200, 300, 500]
 
 /**
  * @typedef {'office' | 'board' | 'workflow' | 'ops' | 'items' | 'timeline' | 'bots' | 'automations'} TabId
@@ -101,6 +102,8 @@ const state = {
   dismissedStalledIds: new Set(),
   gameModeBusy: false,
   releaseBusy: false,
+  settingsBusy: false,
+  settingsGpuDraft: null,
   jobLogModal: null,
   dispatchTitle: '',
   dispatchBotKey: '',
@@ -3907,7 +3910,15 @@ function renderCompanionShell(data) {
             title="${data.gameMode.active ? '游戏礼让中（点击一键恢复 Windows 任务）' : '开启游戏模式（卸载 Windows 显存并暂停定时）'}"
             ${state.gameModeBusy ? 'disabled' : ''}
           >${ICONS.gamepad()}</button>
-          <button type="button" class="cc-btn cc-btn-ghost cc-btn-sm cc-num" data-action="cycle-poll" title="点击切换自动刷新间隔">自动刷新 · ${pollSec}s</button>
+          <button
+            type="button"
+            class="cc-btn cc-btn-ghost cc-btn-icon-sm"
+            data-action="open-modal"
+            data-modal="settings"
+            aria-label="控制台设置"
+            title="控制台设置（主题、刷新、多机与 GPU 接口）"
+          >${ICONS.settings()}</button>
+          <button type="button" class="cc-btn cc-btn-ghost cc-btn-sm cc-num" data-action="cycle-poll" title="点击切换自动刷新间隔">${pollSec}s</button>
           <button type="button" class="cc-btn cc-btn-icon-sm" data-action="refresh" aria-label="手动刷新" ${state.refreshing ? 'disabled' : ''}>
             ${ICONS.refresh(state.refreshing)}
           </button>
@@ -4914,73 +4925,140 @@ function renderModal() {
   }
 
   if (state.modal === 'settings') {
-    const settings = state.snapshot?.settings
+    const settings = state.snapshot?.settings || {
+      pollIntervalSeconds: 30,
+      notificationsEnabled: true,
+      includeWindowsRemote: true,
+      maxRunsFetch: 200,
+      gpuHubUrl: ''
+    }
     const gpu = state.snapshot?.gpuStatus
     const gm = state.snapshot?.gameMode || { active: false, pausedAutomations: [] }
+    const gpuInputVal = state.settingsGpuDraft !== null ? state.settingsGpuDraft : settings.gpuHubUrl || ''
+    const gpuDisabled = /^(off|none|false|disabled)$/i.test((settings.gpuHubUrl || '').trim())
     return `
       <div class="cc-modal-backdrop" data-action="close-modal-backdrop">
         <div class="cc-modal" role="dialog" aria-modal="true" aria-label="控制台设置">
           <div class="cc-modal-head">
-            <h2 class="cc-modal-title">Orca 控制台设置</h2>
+            <div>
+              <h2 class="cc-modal-title">Orca 控制台设置</h2>
+              <div class="cc-card-sub">所有更改立即生效并自动持久化到本地插件配置</div>
+            </div>
             <button type="button" class="cc-btn cc-btn-ghost cc-btn-icon-sm" data-action="close-modal" aria-label="关闭">${ICONS.close()}</button>
           </div>
           <div class="cc-modal-body">
-            <div class="cc-sub-row">
-              <div>
-                <div class="cc-card-title">自动轮询间隔</div>
-                <div class="cc-card-sub">Worker 后台静默同步全机状态的频率</div>
+            <!-- Group 1: Appearance & Notifications -->
+            <div class="cc-settings-group">
+              <div class="cc-settings-group-title">外观与提醒</div>
+              <div class="cc-setting-row">
+                <div class="cc-setting-info">
+                  <div class="cc-card-title">界面明暗主题</div>
+                  <div class="cc-card-sub">跟随系统或手动锁定浅色/深色</div>
+                </div>
+                <div class="cc-seg" role="group" aria-label="界面明暗主题">
+                  <button type="button" class="cc-seg-btn ${state.theme === 'auto' ? 'is-active' : ''}" data-action="set-theme" data-theme="auto">自动</button>
+                  <button type="button" class="cc-seg-btn ${state.theme === 'light' ? 'is-active' : ''}" data-action="set-theme" data-theme="light">浅色</button>
+                  <button type="button" class="cc-seg-btn ${state.theme === 'dark' ? 'is-active' : ''}" data-action="set-theme" data-theme="dark">深色</button>
+                </div>
               </div>
-              <div class="cc-seg">
-                ${POLL_CYCLE.map(
-                  (sec) =>
-                    `<button type="button" class="cc-seg-btn ${settings?.pollIntervalSeconds === sec ? 'is-active' : ''}" data-action="set-poll" data-sec="${sec}">${sec}s</button>`
-                ).join('')}
+
+              <div class="cc-setting-row">
+                <div class="cc-setting-info">
+                  <div class="cc-card-title">异常与待拍板桌面通知</div>
+                  <div class="cc-card-sub">仅在新发失败或需人工拍板时弹窗提醒</div>
+                </div>
+                <button type="button" class="cc-btn cc-btn-xs ${settings.notificationsEnabled ? 'cc-btn-primary' : 'cc-btn-subtle'}" data-action="toggle-notify" ${state.settingsBusy ? 'disabled' : ''}>
+                  ${settings.notificationsEnabled ? '已开启' : '已关闭'}
+                </button>
               </div>
             </div>
 
-            <div class="cc-sub-row">
-              <div>
-                <div class="cc-card-title">异常与待拍板桌面通知</div>
-                <div class="cc-card-sub">仅在新发失败或需要人工确认时弹出系统提醒</div>
+            <!-- Group 2: Polling & Multi-host Aggregation -->
+            <div class="cc-settings-group">
+              <div class="cc-settings-group-title">同步与多机聚合</div>
+              <div class="cc-setting-row">
+                <div class="cc-setting-info">
+                  <div class="cc-card-title">后台轮询周期</div>
+                  <div class="cc-card-sub">自动同步全机任务与运行记录的频率</div>
+                </div>
+                <div class="cc-seg" role="group" aria-label="后台轮询周期">
+                  ${POLL_CYCLE.map(
+                    (sec) =>
+                      `<button type="button" class="cc-seg-btn ${settings.pollIntervalSeconds === sec ? 'is-active' : ''}" data-action="set-poll" data-sec="${sec}">${sec}s</button>`
+                  ).join('')}
+                </div>
               </div>
-              <button type="button" class="cc-btn cc-btn-sm ${settings?.notificationsEnabled ? 'cc-btn-primary' : ''}" data-action="toggle-notify">
-                ${settings?.notificationsEnabled ? '已开启' : '已关闭'}
-              </button>
+
+              <div class="cc-setting-row">
+                <div class="cc-setting-info">
+                  <div class="cc-card-title">合并所有已配对远端节点</div>
+                  <div class="cc-card-sub">并行聚合远端主机，单节点离线自动降级</div>
+                </div>
+                <button type="button" class="cc-btn cc-btn-xs ${settings.includeWindowsRemote ? 'cc-btn-primary' : 'cc-btn-subtle'}" data-action="toggle-remote-merge" ${state.settingsBusy ? 'disabled' : ''}>
+                  ${settings.includeWindowsRemote ? '已开启' : '仅看本机'}
+                </button>
+              </div>
+
+              <div class="cc-setting-row">
+                <div class="cc-setting-info">
+                  <div class="cc-card-title">历史运行拉取上限</div>
+                  <div class="cc-card-sub">用于覆盖今日、昨日与近 7 日统计</div>
+                </div>
+                <div class="cc-seg" role="group" aria-label="历史运行拉取上限">
+                  ${MAX_RUNS_OPTIONS.map(
+                    (n) =>
+                      `<button type="button" class="cc-seg-btn ${settings.maxRunsFetch === n ? 'is-active' : ''}" data-action="set-max-runs" data-max-runs="${n}">${n}</button>`
+                  ).join('')}
+                </div>
+              </div>
             </div>
 
-            <div class="cc-sub-row">
-              <div>
-                <div class="cc-card-title">界面明暗主题</div>
-                <div class="cc-card-sub">支持自动跟随系统或手动锁定浅色/深色</div>
-              </div>
-              <div class="cc-seg">
-                <button type="button" class="cc-seg-btn ${state.theme === 'auto' ? 'is-active' : ''}" data-action="set-theme" data-theme="auto">自动</button>
-                <button type="button" class="cc-seg-btn ${state.theme === 'light' ? 'is-active' : ''}" data-action="set-theme" data-theme="light">浅色</button>
-                <button type="button" class="cc-seg-btn ${state.theme === 'dark' ? 'is-active' : ''}" data-action="set-theme" data-theme="dark">深色</button>
+            <!-- Group 3: GPU Hub & Game Mode -->
+            <div class="cc-settings-group">
+              <div class="cc-settings-group-title">GPU 算力遥测与礼让</div>
+              <form class="cc-gpu-form" data-form="settings-gpu">
+                <label class="cc-field">
+                  <span class="cc-field-label">GPU Hub 状态接口地址（可选）</span>
+                  <input
+                    type="text"
+                    name="gpuHubUrl"
+                    class="cc-input cc-mono"
+                    value="${esc(gpuInputVal)}"
+                    placeholder="http://192.168.x.x:18081/health（留空仅探本机，填 off 关闭）"
+                    autocomplete="off"
+                  />
+                </label>
+                <div class="cc-gpu-actions">
+                  <button type="submit" class="cc-btn cc-btn-xs cc-btn-primary" ${state.settingsBusy ? 'disabled' : ''}>${state.settingsBusy ? '检测中…' : '保存并测试'}</button>
+                  <button type="button" class="cc-btn cc-btn-xs cc-btn-subtle" data-action="preset-gpu-url" data-url="" ${state.settingsBusy ? 'disabled' : ''}>仅探本机</button>
+                  <button type="button" class="cc-btn cc-btn-xs cc-btn-ghost" data-action="preset-gpu-url" data-url="off" ${state.settingsBusy ? 'disabled' : ''}>关闭探测</button>
+                </div>
+              </form>
+              <div class="cc-log-well">${
+                gpuDisabled
+                  ? '状态：已手动关闭 GPU Hub 显存探测'
+                  : gpu && gpu.online
+                    ? `在线：${esc(gpu.gpuName)} · 空闲 ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)} GB${gpu.gamingBusy ? '（高占用礼让中）' : '（可承接算力任务）'}`
+                    : '当前未检测到在线 GPU Hub（如有远端算力机，请填写上方地址并点「保存并测试」）'
+              }</div>
+
+              <div class="cc-setting-row">
+                <div class="cc-setting-info">
+                  <div class="cc-card-title">Windows 游戏模式 / 算力礼让</div>
+                  <div class="cc-card-sub">一键卸显存并暂停 Windows 定时任务，退出时自动恢复</div>
+                </div>
+                <button type="button" class="cc-btn cc-btn-xs ${gm.active ? 'cc-btn-primary' : 'cc-btn-subtle'}" data-action="toggle-game-mode" data-enable="${gm.active ? 'false' : 'true'}" ${state.gameModeBusy ? 'disabled' : ''}>
+                  ${gm.active ? '退出并恢复' : '开启礼让'}
+                </button>
               </div>
             </div>
-
-            <div class="cc-sub-row">
-              <div>
-                <div class="cc-card-title">Windows 游戏模式 / 算力礼让</div>
-                <div class="cc-card-sub">一键卸显存并暂停 Windows 定时任务，打完游戏一键恢复</div>
-              </div>
-              <button type="button" class="cc-btn cc-btn-sm ${gm.active ? 'cc-btn-primary' : 'cc-btn-subtle'}" data-action="toggle-game-mode" data-enable="${gm.active ? 'false' : 'true'}" ${state.gameModeBusy ? 'disabled' : ''}>
-                ${gm.active ? '退出并恢复' : '开启礼让'}
-              </button>
-            </div>
-
-            ${
-              gpu
-                ? `<div class="cc-detail-sec" style="padding-top:8px;">
-                    <h3 class="cc-detail-sec-title">远端算力节点 GPU 遥测</h3>
-                    <div class="cc-log-well">${esc(gpu.gpuName)} · 空闲显存 ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)} GB${gpu.gamingBusy ? ' · 游戏/高占用礼让中' : ' · 可承接算力任务'}</div>
-                  </div>`
-                : ''
-            }
           </div>
-          <div class="cc-modal-foot">
-            <button type="button" class="cc-btn cc-btn-primary" data-action="close-modal">完成</button>
+          <div class="cc-modal-foot" style="justify-content:space-between;">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="cc-btn cc-btn-xs cc-btn-ghost" data-action="open-modal" data-modal="pair">配对新主机</button>
+              <button type="button" class="cc-btn cc-btn-xs cc-btn-ghost" data-action="reset-settings" ${state.settingsBusy ? 'disabled' : ''}>恢复默认</button>
+            </div>
+            <button type="button" class="cc-btn cc-btn-sm cc-btn-primary" data-action="close-modal">完成</button>
           </div>
         </div>
       </div>
@@ -5330,6 +5408,8 @@ function bindEvents() {
         state.dispatchTitle = target.value
       } else if (target.name === 'searchQuery') {
         state.searchQuery = target.value
+      } else if (target.name === 'gpuHubUrl') {
+        state.settingsGpuDraft = target.value
       } else if (
         state.editingAutoKey &&
         (target.name === 'schedule' || target.name === 'expiryDate' || target.name === 'precheck')
@@ -5407,6 +5487,26 @@ function bindEvents() {
     }
     if (formType === 'search') {
       await runSearch()
+      return
+    }
+    if (formType === 'settings-gpu') {
+      const fd = new FormData(form)
+      const url = String(fd.get('gpuHubUrl') || '').trim()
+      state.settingsBusy = true
+      render()
+      try {
+        const res = await callRpc('radar.updateSettings', { gpuHubUrl: url })
+        if (res?.snapshot) state.snapshot = res.snapshot
+        if (res?.ok) {
+          state.settingsGpuDraft = res.settings?.gpuHubUrl ?? url
+        }
+        showToast(res?.message || (res?.ok ? 'GPU 接口设置已更新' : '保存失败'), !res?.ok)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '保存失败', true)
+      } finally {
+        state.settingsBusy = false
+        render()
+      }
       return
     }
     if (formType === 'edit-auto') {
@@ -5895,6 +5995,9 @@ function bindEvents() {
     if (action === 'open-modal') {
       const m = el.dataset.modal
       if (m === 'search' || m === 'settings' || m === 'pair') {
+        if (m === 'settings') {
+          state.settingsGpuDraft = state.snapshot?.settings?.gpuHubUrl ?? ''
+        }
         state.modal = m
         render()
         if (m === 'search') {
@@ -5939,6 +6042,78 @@ function bindEvents() {
       const res = await callRpc('radar.setNotificationsEnabled', { enabled: next })
       if (res?.snapshot) state.snapshot = res.snapshot
       showToast(next ? '已开启异常桌面通知' : '已关闭桌面通知')
+      return
+    }
+    if (action === 'toggle-remote-merge') {
+      const next = !(state.snapshot?.settings?.includeWindowsRemote !== false)
+      state.settingsBusy = true
+      render()
+      try {
+        const res = await callRpc('radar.updateSettings', { includeWindowsRemote: next })
+        if (res?.snapshot) state.snapshot = res.snapshot
+        showToast(next ? '已开启多机远端聚合' : '已切换为仅显示本机数据', !res?.ok)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '更新失败', true)
+      } finally {
+        state.settingsBusy = false
+        render()
+      }
+      return
+    }
+    if (action === 'set-max-runs') {
+      const n = Number(el.dataset.maxRuns)
+      state.settingsBusy = true
+      render()
+      try {
+        const res = await callRpc('radar.updateSettings', { maxRunsFetch: n })
+        if (res?.snapshot) state.snapshot = res.snapshot
+        showToast(res?.ok ? `已设置历史记录上限为 ${n} 条` : res?.message || '设置失败', !res?.ok)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '设置失败', true)
+      } finally {
+        state.settingsBusy = false
+        render()
+      }
+      return
+    }
+    if (action === 'preset-gpu-url') {
+      const url = el.dataset.url ?? ''
+      state.settingsGpuDraft = url
+      state.settingsBusy = true
+      render()
+      try {
+        const res = await callRpc('radar.updateSettings', { gpuHubUrl: url })
+        if (res?.snapshot) state.snapshot = res.snapshot
+        showToast(res?.message || '已更新 GPU 接口设置', !res?.ok)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '更新失败', true)
+      } finally {
+        state.settingsBusy = false
+        render()
+      }
+      return
+    }
+    if (action === 'reset-settings') {
+      state.settingsBusy = true
+      render()
+      try {
+        applyTheme('auto')
+        state.settingsGpuDraft = ''
+        const res = await callRpc('radar.updateSettings', {
+          pollIntervalSeconds: 30,
+          notificationsEnabled: true,
+          includeWindowsRemote: true,
+          maxRunsFetch: 200,
+          gpuHubUrl: ''
+        })
+        if (res?.snapshot) state.snapshot = res.snapshot
+        showToast('已恢复全部默认设置')
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '恢复默认失败', true)
+      } finally {
+        state.settingsBusy = false
+        render()
+      }
       return
     }
     if (action === 'copy-text') {
@@ -6435,6 +6610,18 @@ function handleDemoRpc(method, input) {
       snapshot: snap,
       message: enable ? '游戏礼让模式已开启：已卸载远端 GPU 显存，暂停 1 项 Windows 定时任务' : '已退出游戏模式并恢复 Windows 定时任务'
     }
+  }
+  if (method === 'radar.updateSettings') {
+    const snap = state.snapshot || buildDemoSnapshot()
+    snap.settings = {
+      ...snap.settings,
+      ...(typeof input?.pollIntervalSeconds === 'number' ? { pollIntervalSeconds: input.pollIntervalSeconds } : {}),
+      ...(typeof input?.notificationsEnabled === 'boolean' ? { notificationsEnabled: input.notificationsEnabled } : {}),
+      ...(typeof input?.includeWindowsRemote === 'boolean' ? { includeWindowsRemote: input.includeWindowsRemote } : {}),
+      ...(typeof input?.maxRunsFetch === 'number' ? { maxRunsFetch: input.maxRunsFetch } : {}),
+      ...(typeof input?.gpuHubUrl === 'string' ? { gpuHubUrl: input.gpuHubUrl } : {})
+    }
+    return { ok: true, settings: snap.settings, gpuStatus: snap.gpuStatus, snapshot: snap, message: '演示模式：设置已更新' }
   }
   return { ok: true, snapshot: state.snapshot || buildDemoSnapshot(), hits: [], message: '演示模式已响应' }
 }

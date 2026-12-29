@@ -2911,3 +2911,59 @@ test('v2.4.1 focusTask falls back to opening workspace when terminalHandle is st
     dispose()
   }
 })
+
+test('v1.1.0 radar.updateSettings validates, persists all settings, and re-probes GPU Hub', async () => {
+  const probedUrls: string[] = []
+  const { api, panelHandlers } = createMockOrcaWorker({ includeWindowsRemote: true })
+  const cliRunner: CliRunner = {
+    async exec() {
+      return { stdout: JSON.stringify({ ok: true, result: { automations: [], runs: [], bots: [], items: [], agents: [], terminals: [], worktrees: [], workers: [], environments: [] } }), stderr: '' }
+    }
+  }
+  const dispose = createRadarWorker(api, {
+    cliRunner,
+    gpuProber: async (_sig, url) => {
+      probedUrls.push(String(url ?? ''))
+      if (url === 'http://10.20.30.40:18081') {
+        return { online: true, gpuName: 'NVIDIA RTX Demo', vramFreeMb: 12288, vramUsedMb: 4096, vramTotalMb: 16384, gpuUtilPct: 12, gamingBusy: false }
+      }
+      return null
+    },
+    botItemsReader: async () => [],
+    botAvatarsReader: async () => [],
+    workflowLinksReader: async () => [],
+    isCheckMode: false
+  })
+
+  try {
+    const updateSettings = panelHandlers.get('radar.updateSettings')!
+    const sig = { signal: new AbortController().signal }
+
+    // Invalid URL rejected
+    const bad = (await updateSettings({ gpuHubUrl: 'ftp://bad-url' }, sig)) as any
+    assert.equal(bad.ok, false)
+
+    // Valid full update persisted + immediate GPU probe
+    const okRes = (await updateSettings(
+      {
+        pollIntervalSeconds: 60,
+        notificationsEnabled: false,
+        includeWindowsRemote: false,
+        maxRunsFetch: 300,
+        gpuHubUrl: 'http://10.20.30.40:18081'
+      },
+      sig
+    )) as any
+    assert.equal(okRes.ok, true)
+    assert.equal(okRes.settings.pollIntervalSeconds, 60)
+    assert.equal(okRes.settings.notificationsEnabled, false)
+    assert.equal(okRes.settings.includeWindowsRemote, false)
+    assert.equal(okRes.settings.maxRunsFetch, 300)
+    assert.equal(okRes.settings.gpuHubUrl, 'http://10.20.30.40:18081')
+    assert.equal(okRes.gpuStatus?.online, true)
+    assert.ok(probedUrls.includes('http://10.20.30.40:18081'))
+    assert.ok(String(okRes.message).includes('NVIDIA RTX Demo'))
+  } finally {
+    dispose()
+  }
+})

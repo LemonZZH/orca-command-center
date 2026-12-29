@@ -41,6 +41,7 @@ import {
   STORAGE_KEY_NOTIFIED,
   STORAGE_KEY_RECENT_FINISHED,
   STORAGE_KEY_SNAPSHOT,
+  VALID_MAX_RUNS,
   VALID_POLL_INTERVALS,
   WINDOWS_REMOTE_TIMEOUT_MS,
   type AddBoardTodoInput,
@@ -103,7 +104,9 @@ import {
   type ToggleGameModeInput,
   type ToggleGameModeResult,
   type UpdateBoardTodoInput,
-  type UpdateBoardTodoResult
+  type UpdateBoardTodoResult,
+  type UpdateSettingsInput,
+  type UpdateSettingsResult
 } from './protocol.ts'
 
 const STORAGE_KEY_GAME_MODE = 'radar.gameMode.v1'
@@ -375,9 +378,13 @@ function createDefaultGpuProber(): GpuProber {
     if (/^(off|none|false|disabled)$/i.test(rawSetting)) {
       return null
     }
-    const endpoint = rawSetting
-      ? rawSetting
-      : 'http://127.0.0.1:18081/health'
+    const normalizedSetting =
+      rawSetting && /^https?:\/\//i.test(rawSetting)
+        ? /\/health\/?$/i.test(rawSetting)
+          ? rawSetting
+          : `${rawSetting.replace(/\/+$/, '')}/health`
+        : rawSetting
+    const endpoint = normalizedSetting || 'http://127.0.0.1:18081/health'
     if (!/^https?:\/\//i.test(endpoint)) {
       return null
     }
@@ -2806,6 +2813,105 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
     }
   }
 
+  const updateSettings = async (input: UpdateSettingsInput): Promise<UpdateSettingsResult> => {
+    const prev = currentSettings
+    const next: RadarSettings = { ...currentSettings }
+    const changedKeys: Array<keyof RadarSettings> = []
+
+    if (input?.pollIntervalSeconds !== undefined) {
+      const candidate = Math.trunc(Number(input.pollIntervalSeconds))
+      if (!(VALID_POLL_INTERVALS as readonly number[]).includes(candidate)) {
+        return { ok: false, message: '不支持的轮询周期。' }
+      }
+      if (next.pollIntervalSeconds !== candidate) {
+        next.pollIntervalSeconds = candidate
+        changedKeys.push('pollIntervalSeconds')
+      }
+    }
+
+    if (typeof input?.notificationsEnabled === 'boolean' && next.notificationsEnabled !== input.notificationsEnabled) {
+      next.notificationsEnabled = input.notificationsEnabled
+      changedKeys.push('notificationsEnabled')
+    }
+
+    if (typeof input?.includeWindowsRemote === 'boolean' && next.includeWindowsRemote !== input.includeWindowsRemote) {
+      next.includeWindowsRemote = input.includeWindowsRemote
+      changedKeys.push('includeWindowsRemote')
+    }
+
+    if (input?.maxRunsFetch !== undefined) {
+      const candidate = Math.trunc(Number(input.maxRunsFetch))
+      if (!(VALID_MAX_RUNS as readonly number[]).includes(candidate)) {
+        return { ok: false, message: '不支持的历史记录拉取上限。' }
+      }
+      if (next.maxRunsFetch !== candidate) {
+        next.maxRunsFetch = candidate
+        changedKeys.push('maxRunsFetch')
+      }
+    }
+
+    if (typeof input?.gpuHubUrl === 'string') {
+      const trimmed = input.gpuHubUrl.trim()
+      if (trimmed && !/^(off|none|false|disabled)$/i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) {
+        return { ok: false, message: 'GPU Hub 地址需以 http:// 或 https:// 开头，或留空 / 填 off 关闭。' }
+      }
+      if (next.gpuHubUrl !== trimmed) {
+        next.gpuHubUrl = trimmed
+        changedKeys.push('gpuHubUrl')
+      }
+    }
+
+    currentSettings = next
+    for (const key of changedKeys) {
+      try {
+        await orca.settings.set(key, next[key])
+      } catch (err) {
+        orca.log(`command-center: settings.set(${key}) failed (${shortErrorCode(err)})`)
+      }
+    }
+
+    const needsRepoll =
+      prev.includeWindowsRemote !== next.includeWindowsRemote ||
+      prev.maxRunsFetch !== next.maxRunsFetch ||
+      prev.gpuHubUrl !== next.gpuHubUrl ||
+      typeof input?.gpuHubUrl === 'string'
+
+    let finalSnapshot: RadarSnapshot
+    if (needsRepoll && !isCheckMode) {
+      finalSnapshot = await pollOnce()
+    } else {
+      currentSnapshot = {
+        ...currentSnapshot,
+        settings: currentSettings
+      }
+      scheduleNextPoll()
+      broadcastSnapshot(currentSnapshot)
+      finalSnapshot = currentSnapshot
+    }
+
+    let message = '设置已保存'
+    if (typeof input?.gpuHubUrl === 'string') {
+      if (/^(off|none|false|disabled)$/i.test(next.gpuHubUrl)) {
+        message = '已关闭 GPU Hub 显存探测'
+      } else if (finalSnapshot.gpuStatus?.online) {
+        const g = finalSnapshot.gpuStatus
+        message = `GPU Hub 已连接：${g.gpuName}（空闲 ${(g.vramFreeMb / 1024).toFixed(1)} / ${(g.vramTotalMb / 1024).toFixed(1)} GB）`
+      } else {
+        message = next.gpuHubUrl
+          ? '已保存 GPU Hub 地址，当前暂未检测到在线响应'
+          : '已切换为仅探测本机 GPU Hub'
+      }
+    }
+
+    return {
+      ok: true,
+      settings: currentSettings,
+      gpuStatus: finalSnapshot.gpuStatus ?? null,
+      snapshot: compactSnapshotForWire(finalSnapshot),
+      message
+    }
+  }
+
   const bulkAutomations = async (
     input: BulkAutomationsInput,
     signal?: AbortSignal
@@ -3444,6 +3550,12 @@ export function createRadarWorker(orca: OrcaWorkerApi, deps: RadarWorkerDeps = {
   registerPanelHandler('radar.setNotificationsEnabled', async (input) => {
     const payload = (input && typeof input === 'object' ? input : {}) as SetNotificationsInput
     const res = await setNotificationsEnabled(payload)
+    return res as unknown as JsonValue
+  })
+
+  registerPanelHandler('radar.updateSettings', async (input) => {
+    const payload = (input && typeof input === 'object' ? input : {}) as UpdateSettingsInput
+    const res = await updateSettings(payload)
     return res as unknown as JsonValue
   })
 
