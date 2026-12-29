@@ -1,0 +1,16 @@
+{
+  "name": "orca-command-center",
+  "version": "1.0.0",
+  "description": "Multi-host Orca Command Center plugin with global Kanban board, collaboration workflow graph, 3D live office, background job radar, and automation scheduler.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --test src/*.test.ts",
+    "validate": "orca plugin validate .",
+    "check": "orca plugin check .",
+    "inspect": "orca plugin inspect .",
+    "release-entry": "orca plugin release-entry . --json",
+    "unslop": "unslop-anything detect panel --platform web --json",
+    "deploy:fleet": "node scripts/deploy-fleet.mjs --approve"
+  }
+}

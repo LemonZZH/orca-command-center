@@ -1,0 +1,121 @@
+{
+  "$schema": "https://orca.dev/schemas/orca-plugin.v2.json",
+  "manifestVersion": 2,
+  "id": "orca-command-center",
+  "name": "Orca Command Center",
+  "version": "1.0.0",
+  "description": "Orca 全域控制台与跨机大屏看板（Multi-host Command Center）：统一全域任务看板、Bot 协同与支线工作流、3D 实况办公室、Worktree 工作区与全部后台任务、Bot 事项与舰队运维、算力与额度守护及自动化调度。",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "command-center",
+        "title": "Orca 控制台",
+        "icon": "activity",
+        "entry": "panel/index.html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "command-center-status",
+        "text": "Orca: 就绪",
+        "icon": "activity",
+        "tone": "neutral",
+        "tooltip": "Orca Command Center — 点击打开全域控制台",
+        "command": "commandCenter.open"
+      }
+    ],
+    "commands": [
+      {
+        "id": "commandCenter.open",
+        "title": "Open Orca Command Center",
+        "when": "global"
+      },
+      {
+        "id": "commandCenter.refresh",
+        "title": "Refresh Orca Command Center",
+        "when": "global"
+      },
+      {
+        "id": "commandCenter.openBoard",
+        "title": "Open Orca Fullscreen Command Board",
+        "when": "global"
+      }
+    ],
+    "settings": [
+      {
+        "key": "pollIntervalSeconds",
+        "type": "integer",
+        "title": "后台刷新间隔（秒）",
+        "description": "Worker 后台静默轮询自动化任务与运行历史的时间间隔。",
+        "default": 30,
+        "enum": [15, 30, 60, 120, 300],
+        "enumLabels": [
+          "15s（实时盯盘）",
+          "30s（默认）",
+          "60s",
+          "120s",
+          "300s"
+        ]
+      },
+      {
+        "key": "notificationsEnabled",
+        "type": "boolean",
+        "title": "异常桌面通知",
+        "description": "仅在定时任务新发失败或 Bot 进入需关注状态时弹出系统通知，平时零打扰。",
+        "default": true
+      },
+      {
+        "key": "includeWindowsRemote",
+        "type": "boolean",
+        "title": "合并所有已配对远端节点",
+        "description": "启用后并行探测全部已配对的远端主机（支持双机与任意多台电脑，单节点 2 秒超时独立降级），离线节点静默跳过不拖慢主看板。",
+        "default": true
+      },
+      {
+        "key": "gpuHubUrl",
+        "type": "string",
+        "title": "GPU Hub 状态接口（可选）",
+        "description": "留空时仅探测本机 loopback 接口；如需监控局域网远端 GPU 算力节点，请填写完整 http://<host>:<port>/health 地址，填 off 关闭。",
+        "default": ""
+      },
+      {
+        "key": "maxRunsFetch",
+        "type": "integer",
+        "title": "最大拉取运行记录数",
+        "description": "每次轮询最多分页拉取的近期运行条数，用于覆盖今天、昨天与近 7 天历史。",
+        "default": 200,
+        "enum": [100, 200, 300, 500],
+        "enumLabels": [
+          "100 条",
+          "200 条（默认）",
+          "300 条",
+          "500 条"
+        ]
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    }
+  ]
+}
